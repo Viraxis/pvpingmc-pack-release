@@ -63,6 +63,24 @@ class RetentionTest(unittest.TestCase):
         self.rs.pop(1)
         with self.assertRaises(ValueError):
             self.retired()
+    def test_retired_dev_overlay_is_removed(self):
+        self.manifest["dev_overlay"]["retired_through"] = "2026-12-06T00:00:00Z"
+        self.assertEqual(self.retired(), {OLD, DEV_OLD, DEV_ACTIVE})
+        self.rs = [r for r in self.rs if r["tag_name"] not in {DEV_OLD, DEV_ACTIVE}]
+        self.assertEqual(self.retired(), {OLD})
+    def test_new_dev_overlay_after_retirement_is_preserved(self):
+        self.manifest["dev_overlay"]["retired_through"] = "2026-12-06T00:00:00Z"
+        self.rs.append(release("skyblockdev-tinkerer-preview-"+"1"*40, 8,
+                               "skyblockdev-tinkerer-preview.zip", prerelease=True))
+        self.assertEqual(self.retired(), {OLD, DEV_OLD, DEV_ACTIVE})
+    def test_retirement_waits_for_network_activation(self):
+        self.manifest["dev_overlay"]["retired_through"] = "2026-12-06T00:00:00Z"
+        self.rs.append(release(NEW, 7))
+        self.assertEqual(self.retired(), set())
+    def test_retirement_rejects_mismatched_timestamp(self):
+        self.manifest["dev_overlay"]["retired_through"] = "2026-12-05T00:00:00Z"
+        with self.assertRaises(ValueError):
+            self.retired()
     def test_missing_protected_aborts(self):
         self.manifest["protected_tags"].append("missing")
         with self.assertRaises(ValueError):

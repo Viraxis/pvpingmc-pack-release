@@ -2,6 +2,7 @@
 import argparse
 import base64
 import hashlib
+from datetime import datetime
 import io
 import json
 from pathlib import Path
@@ -74,7 +75,14 @@ def validate_manifest(manifest):
         raise ValueError("Invalid active release manifest fields")
     for group in EXPECTED_ASSETS:
         item = manifest[group]
-        if set(item) != {"tag", "sha1"}:
+        allowed = {"tag", "sha1"}
+        if group == "dev_overlay" and "retired_through" in item:
+            allowed.add("retired_through")
+            timestamp = item["retired_through"]
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", timestamp):
+                raise ValueError("Invalid retired overlay timestamp")
+            datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+        if set(item) != allowed:
             raise ValueError(f"Invalid {group} manifest fields")
         if not HEX40.fullmatch(item["sha1"]) or family(item["tag"]) != group:
             raise ValueError(f"Invalid active {group} tag/hash")
@@ -90,13 +98,32 @@ def plan(releases, manifest):
     by_tag = {r["tag_name"]: r for r in releases}
     if len(by_tag) != len(releases):
         raise ValueError("Duplicate release tags")
-    protected = {manifest[group]["tag"] for group in EXPECTED_ASSETS}
+    retired_through = manifest["dev_overlay"].get("retired_through")
+    protected = {manifest["network"]["tag"]}
+    if not retired_through:
+        protected.add(manifest["dev_overlay"]["tag"])
     protected.update(manifest["protected_tags"])
     if not protected <= by_tag.keys():
         raise ValueError(f"Missing protected releases: {sorted(protected - by_tag.keys())}")
     retained = {}
     retire = []
     for group in EXPECTED_ASSETS:
+        if group == "dev_overlay" and retired_through:
+            # The operator verified that Dev no longer requests a separate pack.
+            # Deleting future Dev releases would be unsafe without a fresh decision;
+            # only the known, retired generation (and any earlier overlays) is eligible.
+            former = by_tag.get(manifest[group]["tag"])
+            if former and former["published_at"] != retired_through:
+                raise ValueError("Retired overlay publication timestamp changed")
+            active, _, latest, latest_asset = retained["network"]
+            if active["tag_name"] == latest["tag_name"] and latest_asset:
+                retire.extend(r for r in releases if
+                              family(r["tag_name"]) == group
+                              and published_for_family(r, group)
+                              and r["published_at"] <= retired_through
+                              and r["tag_name"] not in protected
+                              and not r.get("immutable", False))
+            continue
         active = by_tag[manifest[group]["tag"]]
         active_asset = complete_asset(active, group)
         if not active_asset:
@@ -115,7 +142,7 @@ def plan(releases, manifest):
     return retained, retire
 
 
-def verify_zip(asset, sha1=None, url=None):
+def verify_zip(asset, sha1=None, url=None, shared_artwork=False):
     with urllib.request.urlopen(url or asset["browser_download_url"], timeout=60) as response:
         payload = response.read(asset["size"] + 1)
     if len(payload) != asset["size"] or "sha256:" + hashlib.sha256(payload).hexdigest() != asset["digest"]:
@@ -125,6 +152,31 @@ def verify_zip(asset, sha1=None, url=None):
     with zipfile.ZipFile(io.BytesIO(payload)) as archive:
         if "pack.mcmeta" not in archive.namelist() or archive.testzip() is not None:
             raise ValueError("Invalid downloaded resource pack ZIP")
+        if shared_artwork:
+            # MassiveCore Dev recognizes shared menu artwork at gui_overlay >= 10.
+            # Validate actual glyph definitions and all bitmap dependencies as well
+            # as the declared feature version before retiring the separate overlay.
+            meta = json.loads(archive.read("pack.mcmeta"))
+            if meta["viraxis"]["features"]["gui_overlay"] < 10:
+                raise ValueError("Network pack lacks shared Dev artwork capability")
+            fonts = ["menu_frameless_r2", "shop_frameless_r1", "single_menu_header",
+                     "tinkerer_split_header"]
+            fonts += [f"{prefix}{row}" for prefix in
+                      ("menu_r", "skill_ladder_slots_r", "spaced_buttons_r")
+                      for row in range(1, 7)]
+            for font in fonts:
+                providers = json.loads(archive.read(f"assets/minecraft/font/{font}.json"))["providers"]
+                bitmaps = [p for p in providers if p["type"] == "bitmap"]
+                if not bitmaps:
+                    raise ValueError(f"Missing shared artwork for {font}")
+                for provider in bitmaps:
+                    namespace, path = provider["file"].split(":")
+                    png = archive.read(f"assets/{namespace}/textures/{path}")
+                    if not png.startswith(b"\x89PNG\r\n\x1a\n"):
+                        raise ValueError(f"Invalid shared artwork texture for {font}")
+                if font == "single_menu_header" and not any(
+                        p["chars"][0].startswith("ABCDEFGH") for p in bitmaps):
+                    raise ValueError("Missing original Dev header glyphs")
 
 
 def current_manifest():
@@ -145,7 +197,8 @@ def main():
     releases = get_releases()
     retained, retire = plan(releases, manifest)
     for group, (active, asset, latest, latest_asset) in retained.items():
-        verify_zip(asset, manifest[group]["sha1"])
+        verify_zip(asset, manifest[group]["sha1"],
+                   shared_artwork=group == "network" and bool(manifest["dev_overlay"].get("retired_through")))
         print(f"Verified deployed {group}: {active['tag_name']}")
         if not latest_asset or latest["tag_name"] != active["tag_name"]:
             print(f"Preserving {group} history until latest publication is complete and deployed: {latest['tag_name']}")
@@ -172,7 +225,7 @@ def main():
     fresh_retained, fresh_retire = plan(get_releases(), manifest)
     if {r["id"] for r in fresh_retire} != {r["id"] for r in retire}:
         raise ValueError("Release inventory changed; retry later")
-    for group in EXPECTED_ASSETS:
+    for group in retained:
         def fingerprint(pair):
             active, active_asset, latest, latest_asset = pair
             def asset_identity(asset):

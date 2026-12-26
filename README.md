@@ -25,3 +25,11 @@ older generated releases within an activated family, preserving their Git
 tags. Unrelated, draft, network prerelease and immutable releases are untouched.
 Development overlay prereleases are eligible only after their verified activation.
 Use the workflow's default dry run to preview candidates without mutations.
+
+The optional Dev-only overlay was incorporated into the shared network pack.
+After checking the actual Dev server no longer requests that separate ZIP,
+its manifest records the retired generation's publication timestamp as
+`dev_overlay.retired_through` (the old tag and SHA-1 remain for audit). Cleanup
+verifies the deployed network pack includes shared GUI artwork and only then
+retires overlay releases at or before that timestamp. A newer independently
+published overlay is preserved until an operator verifies its disposition.

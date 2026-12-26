@@ -5,7 +5,8 @@
   },
   "dev_overlay": {
     "tag": "skyblockdev-tinkerer-preview-04b249931bb8e4d44fffbbce88d4085f88e93621",
-    "sha1": "04b249931bb8e4d44fffbbce88d4085f88e93621"
+    "sha1": "04b249931bb8e4d44fffbbce88d4085f88e93621",
+    "retired_through": "2026-12-05T00:14:16Z"
   },
   "protected_tags": []
 }
