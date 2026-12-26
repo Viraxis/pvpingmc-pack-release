@@ -1,0 +1,11 @@
+{
+  "network": {
+    "tag": "pack-4f1382260272dad9f66989ba08a3ea75121a1ec5",
+    "sha1": "cc88436c1ffbf84a6a1bc392d5ac13cb82f3334c"
+  },
+  "dev_overlay": {
+    "tag": "skyblockdev-tinkerer-preview-04b249931bb8e4d44fffbbce88d4085f88e93621",
+    "sha1": "04b249931bb8e4d44fffbbce88d4085f88e93621"
+  },
+  "protected_tags": []
+}

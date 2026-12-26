@@ -1,0 +1,47 @@
+name: Retain deployed pack releases
+
+on:
+  release:
+    types: [published]
+  push:
+    branches: [main]
+    paths:
+      - '.github/active-releases.json'
+      - '.github/scripts/retain_releases.py'
+      - '.github/workflows/release-retention.yml'
+  schedule:
+    - cron: '25 5 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Preview without changing releases'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pack-release-retention
+  cancel-in-progress: false
+
+jobs:
+  retain:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Test retirement safeguards
+        run: python3 .github/scripts/test_retain_releases.py
+      - name: Retain current verified pack releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            python3 .github/scripts/retain_releases.py
+          else
+            python3 .github/scripts/retain_releases.py --apply
+          fi
