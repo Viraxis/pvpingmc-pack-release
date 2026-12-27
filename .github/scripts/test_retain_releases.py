@@ -1,6 +1,6 @@
 import copy
 import unittest
-from retain_releases import plan
+from retain_releases import plan, DEV_FULL_TRANSITION_TAG
 
 def release(tag, id, name="pack.zip", *, draft=False, prerelease=False,
             immutable=False, uploaded=True):
@@ -89,6 +89,54 @@ class RetentionTest(unittest.TestCase):
         self.rs.append(release("latest",3))
         self.assertEqual(self.retired(),{OLD,DEV_OLD,"latest"})
         self.manifest["protected_tags"].append("latest")
+        self.assertEqual(self.retired(),{OLD,DEV_OLD})
+
+    def test_pending_full_dev_track_is_preserved_without_activation(self):
+        self.manifest["development"]=None
+        self.rs.append(release(DEV_FULL_TRANSITION_TAG,7,prerelease=True))
+        self.rs.append(release("dev-pack-"+"f"*40,8,prerelease=True))
+        self.assertEqual(self.retired(), {OLD,DEV_OLD})
+    def test_active_full_dev_and_production_prune_independently(self):
+        first=DEV_FULL_TRANSITION_TAG
+        current="dev-pack-"+"f"*40
+        self.manifest["development"]={"tag":current,"sha1":"a"*40}
+        self.rs.extend([release(first,7,prerelease=True),release(current,8,prerelease=True)])
+        self.assertEqual(self.retired(), {OLD,DEV_OLD,first})
+        self.assertEqual(plan(self.rs,self.manifest)[0]["development"][0]["tag_name"],current)
+    def test_transition_release_can_be_active(self):
+        self.rs.append(release(DEV_FULL_TRANSITION_TAG,7,prerelease=True))
+        self.manifest["development"]={"tag":DEV_FULL_TRANSITION_TAG,"sha1":"a"*40}
+        self.assertEqual(self.retired(),{OLD,DEV_OLD})
+    def test_newer_dev_candidate_preserves_dev_history_only(self):
+        first=DEV_FULL_TRANSITION_TAG
+        current="dev-pack-"+"f"*40
+        self.manifest["development"]={"tag":current,"sha1":"a"*40}
+        self.rs.extend([release(first,7,prerelease=True),release(current,8,prerelease=True),
+                        release("dev-pack-"+"1"*40,9,prerelease=True)])
+        self.assertEqual(self.retired(),{OLD,DEV_OLD})
+    def test_incomplete_new_dev_preserves_history(self):
+        first=DEV_FULL_TRANSITION_TAG
+        self.rs.extend([release(first,7,prerelease=True),
+                        release("dev-pack-"+"1"*40,9,prerelease=True,uploaded=False)])
+        self.manifest["development"]={"tag":first,"sha1":"a"*40}
+        self.assertEqual(self.retired(),{OLD,DEV_OLD})
+    def test_full_dev_must_be_prerelease_and_full_pack(self):
+        self.manifest["development"]={"tag":DEV_FULL_TRANSITION_TAG,"sha1":"a"*40}
+        self.rs.append(release(DEV_FULL_TRANSITION_TAG,7,prerelease=False))
+        with self.assertRaises(ValueError): self.retired()
+        self.rs[-1]=release(DEV_FULL_TRANSITION_TAG,7,"skyblockdev-tinkerer-preview.zip",prerelease=True)
+        with self.assertRaises(ValueError): self.retired()
+    def test_production_cannot_be_dev_manifest_entry(self):
+        self.manifest["development"]={"tag":ACTIVE,"sha1":"a"*40}
+        with self.assertRaises(ValueError): self.retired()
+    def test_dev_cannot_be_network_manifest_entry(self):
+        self.manifest["network"]={"tag":DEV_FULL_TRANSITION_TAG,"sha1":"a"*40}
+        with self.assertRaises(ValueError): self.retired()
+    def test_dev_rollback_protected(self):
+        current="dev-pack-"+"f"*40
+        self.manifest["development"]={"tag":current,"sha1":"a"*40}
+        self.manifest["protected_tags"]=[DEV_FULL_TRANSITION_TAG]
+        self.rs.extend([release(DEV_FULL_TRANSITION_TAG,7,prerelease=True),release(current,8,prerelease=True)])
         self.assertEqual(self.retired(),{OLD,DEV_OLD})
 
 if __name__ == "__main__":

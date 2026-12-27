@@ -1,35 +1,44 @@
 # PvPingMC Resource Pack
 
-Official resource pack release repository for **PvPingMC**.
+Official full resource pack releases for PvPingMC.
 
-## Server Information
+- Server: play.pvpingmc.net
+- Website: https://pvpingmc.net
+- Discord: https://pvpingmc.net/discord
 
-**Server IP:** `play.pvpingmc.net`  
-**Website:** https://pvpingmc.net  
-**Discord:** https://pvpingmc.net/discord
+## Independent full-pack release tracks
 
-## Release retention
+| Track | Immutable tag | GitHub release | Source branch |
+| --- | --- | --- | --- |
+| Production | `pack-<source SHA>` | Stable, designated Latest only once activated | `main` |
+| Development | `dev-pack-<source SHA>` | Prerelease | `development/full-pack` |
 
-Each deployed resource pack is pinned by its immutable tag and exact SHA-1.
-The public network pack and the separate Dev artwork overlay are tracked in
-`.github/active-releases.json`; neither is removed while in use. After a new
-pack has been activated and its configured client SHA-1 verified, update the
-matching tag and SHA-1 in this manifest. Publishing alone does not prove
-activation, so history for that pack family is preserved until the newest
-complete publication is recorded as deployed. Keep any additional in-use or
-rollback releases in `protected_tags` until retired.
+Both use `pack.zip`: complete, validated resource packs in this repository.
+The first full Dev prerelease retains the previous immutable `pack-cb2d29f7b227b2381054863614e74f2af305c23e` tag as a transitional exception.
+The retired legacy Dev overlay is not the new full pack.
 
-The retention workflow verifies downloadable ZIP contents and hashes, then
-marks the newest complete network pack as GitHub's latest. It only deletes
-older generated releases within an activated family, preserving their Git
-tags. Unrelated, draft, network prerelease and immutable releases are untouched.
-Development overlay prereleases are eligible only after their verified activation.
-Use the workflow's default dry run to preview candidates without mutations.
+Source pushes build and validate without releasing. Dispatch the source workflow
+on the appropriate branch with publish enabled. A previously used release tag
+or asset must never be overwritten. Merge a tested change into `main` to
+promote it; explicitly publish and verify the new Production ZIP before switch.
 
-The optional Dev-only overlay was incorporated into the shared network pack.
-After checking the actual Dev server no longer requests that separate ZIP,
-its manifest records the retired generation's publication timestamp as
-`dev_overlay.retired_through` (the old tag and SHA-1 remain for audit). Cleanup
-verifies the deployed network pack includes shared GUI artwork and only then
-retires overlay releases at or before that timestamp. A newer independently
-published overlay is preserved until an operator verifies its disposition.
+## Activation and release retention
+
+Configure an exact release URL and verify its SHA-1, downloaded bytes, and loaded
+proxy state in the corresponding environment. Never use Latest as a runtime URL.
+Only after activation, update the matching tag and SHA-1 in
+`.github/active-releases.json`. A null development value means no activated
+full Development release has been verified and all Development candidates stay
+available. Use `protected_tags` for rollback or other pinned consumers.
+
+GitHub's Latest designation follows the independently verified active
+Production manifest, never an unactivated Production build or Dev prerelease.
+A release publication alone is not an activation. The cleanup workflow keeps
+active releases for both tracks, retains history when a newer candidate exists
+but is not activated, and only retires older generated releases of the same
+track after its newest complete release is recorded as active. Drafts, unknown
+releases, immutable releases and protected tags are never deleted. Git tags are
+preserved. A dry run is available before any cleanup.
+
+The former backend-only artwork overlay was consolidated and has a retired
+timestamp in the manifest; the historical cleanup safeguards remain in place.

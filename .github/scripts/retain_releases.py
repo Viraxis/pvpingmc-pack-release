@@ -15,9 +15,14 @@ REPO = "Viraxis/pvpingmc-pack-release"
 MANIFEST = Path(__file__).resolve().parents[1] / "active-releases.json"
 HEX40 = re.compile(r"[0-9a-f]{40}")
 PACK_TAG = re.compile(r"pack-[0-9a-f]{40}")
+DEV_FULL_TAG = re.compile(r"dev-pack-[0-9a-f]{40}")
+# The first full Development release was built on main before the separate
+# tracks were agreed. It is now a prerelease; preserve its immutable URL.
+DEV_FULL_TRANSITION_TAG = "pack-cb2d29f7b227b2381054863614e74f2af305c23e"
 DEV_TAG = re.compile(r"skyblockdev-tinkerer-preview-[0-9a-f]{40}")
 EXPECTED_ASSETS = {
     "network": "pack.zip",
+    "development": "pack.zip",
     "dev_overlay": "skyblockdev-tinkerer-preview.zip",
 }
 
@@ -35,6 +40,8 @@ def get_releases():
 
 
 def family(tag):
+    if DEV_FULL_TAG.fullmatch(tag) or tag == DEV_FULL_TRANSITION_TAG:
+        return "development"
     if PACK_TAG.fullmatch(tag) or tag == "latest":
         return "network"
     if DEV_TAG.fullmatch(tag) or tag == "skyblock-dev-menu-tiles-v1":
@@ -49,7 +56,8 @@ def order(release):
 def published_for_family(release, group):
     # Dev overlays are intentionally published as GitHub prereleases.
     return (not release["draft"] and bool(release["published_at"])
-            and (group == "dev_overlay" or not release["prerelease"]))
+            and (release["prerelease"] if group == "development"
+                 else group == "dev_overlay" or not release["prerelease"]))
 
 
 def complete_asset(release, group):
@@ -71,10 +79,15 @@ def complete_asset(release, group):
 
 
 def validate_manifest(manifest):
-    if set(manifest) != {"network", "dev_overlay", "protected_tags"}:
+    required = {"network", "dev_overlay", "protected_tags"}
+    if not required <= set(manifest) or set(manifest) - required - {"development"}:
         raise ValueError("Invalid active release manifest fields")
     for group in EXPECTED_ASSETS:
-        item = manifest[group]
+        item = manifest.get(group)
+        # Until the proxy is verified on a full Development pack, keep every
+        # Development candidate and do not make an unverified active claim.
+        if group == "development" and item is None:
+            continue
         allowed = {"tag", "sha1"}
         if group == "dev_overlay" and "retired_through" in item:
             allowed.add("retired_through")
@@ -86,7 +99,11 @@ def validate_manifest(manifest):
             raise ValueError(f"Invalid {group} manifest fields")
         if not HEX40.fullmatch(item["sha1"]) or family(item["tag"]) != group:
             raise ValueError(f"Invalid active {group} tag/hash")
-        if not (PACK_TAG if group == "network" else DEV_TAG).fullmatch(item["tag"]):
+        if group == "development":
+            immutable = DEV_FULL_TAG.fullmatch(item["tag"]) or item["tag"] == DEV_FULL_TRANSITION_TAG
+        else:
+            immutable = (PACK_TAG if group == "network" else DEV_TAG).fullmatch(item["tag"])
+        if not immutable:
             raise ValueError(f"Active {group} must be immutable")
     if not isinstance(manifest["protected_tags"], list) or not all(
             isinstance(tag, str) and tag for tag in manifest["protected_tags"]):
@@ -102,12 +119,16 @@ def plan(releases, manifest):
     protected = {manifest["network"]["tag"]}
     if not retired_through:
         protected.add(manifest["dev_overlay"]["tag"])
+    if manifest.get("development"):
+        protected.add(manifest["development"]["tag"])
     protected.update(manifest["protected_tags"])
     if not protected <= by_tag.keys():
         raise ValueError(f"Missing protected releases: {sorted(protected - by_tag.keys())}")
     retained = {}
     retire = []
     for group in EXPECTED_ASSETS:
+        if group == "development" and not manifest.get("development"):
+            continue
         if group == "dev_overlay" and retired_through:
             # The operator verified that Dev no longer requests a separate pack.
             # Deleting future Dev releases would be unsafe without a fresh decision;
@@ -198,28 +219,28 @@ def main():
     retained, retire = plan(releases, manifest)
     for group, (active, asset, latest, latest_asset) in retained.items():
         verify_zip(asset, manifest[group]["sha1"],
-                   shared_artwork=group == "network" and bool(manifest["dev_overlay"].get("retired_through")))
+                   shared_artwork=(group == "development" or
+                                   group == "network" and bool(manifest["dev_overlay"].get("retired_through"))))
         print(f"Verified deployed {group}: {active['tag_name']}")
         if not latest_asset or latest["tag_name"] != active["tag_name"]:
             print(f"Preserving {group} history until latest publication is complete and deployed: {latest['tag_name']}")
-    latest_main = retained["network"][2]
-    latest_asset = retained["network"][3]
-    if latest_asset:
+    active_main, active_asset, latest_main, latest_asset = retained["network"]
+    if latest_asset and latest_main["id"] != active_main["id"]:
         verify_zip(latest_asset)
     print(f"Retirement candidates ({len(retire)}): " + ", ".join(r["tag_name"] for r in retire))
     if not opts.apply:
         print("Dry run: no changes")
         return
     require_current(manifest)
-    if latest_asset:
-        # Make the actual newest complete network pack GitHub's designated latest release.
-        # This does not alter any SHA-pinned client download URL.
-        designated = json.loads(gh_api("releases/latest"))
-        if designated["id"] != latest_main["id"]:
-            gh_api(f"releases/{latest_main['id']}", "--method", "PATCH", "-f", "make_latest=true")
-        if json.loads(gh_api("releases/latest"))["id"] != latest_main["id"]:
-            raise ValueError("Latest release could not be verified")
-        verify_zip(latest_asset, url=f"https://github.com/{REPO}/releases/latest/download/pack.zip")
+    # GitHub Latest is the verified active Production release, not the newest
+    # build or Development prerelease. The proxy still uses an immutable pin.
+    designated = json.loads(gh_api("releases/latest"))
+    if designated["id"] != active_main["id"]:
+        gh_api(f"releases/{active_main['id']}", "--method", "PATCH", "-f", "make_latest=true")
+    if json.loads(gh_api("releases/latest"))["id"] != active_main["id"]:
+        raise ValueError("Latest production release could not be verified")
+    verify_zip(active_asset, manifest["network"]["sha1"],
+               url=f"https://github.com/{REPO}/releases/latest/download/pack.zip")
     # Re-fetch before any deletes: a publication, activation or manual edit during
     # downloads invalidates the snapshot. Never expand the original deletion set.
     fresh_retained, fresh_retire = plan(get_releases(), manifest)
