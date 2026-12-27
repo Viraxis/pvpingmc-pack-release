@@ -9,5 +9,8 @@
     "retired_through": "2026-12-05T00:14:16Z"
   },
   "protected_tags": [],
-  "development": null
+  "development": {
+    "tag": "pack-cb2d29f7b227b2381054863614e74f2af305c23e",
+    "sha1": "369d037f0dcf998090170579feefa08d10594baa"
+  }
 }
